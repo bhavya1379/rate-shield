@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Rate Shield</title>
+<style>
+  :root { --bg:#0f1115; --card:#181b22; --text:#e6e8ee; --muted:#8b93a7; --green:#3ecf8e; --red:#ff6b6b; --amber:#f5b942; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: system-ui, sans-serif; background:var(--bg); color:var(--text); padding:24px; }
+  .wrap { max-width:1000px; margin:auto; }
+  header { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:16px; }
+  h1 { margin:0; font-size:1.4rem; }
+  
+  select, button { background:var(--card); color:var(--text); border:1px solid #2a2f3a; padding:8px 12px; border-radius:8px; font-size:.95rem; cursor:pointer; }
+  .card { background:var(--card); border-radius:12px; padding:16px; margin-bottom:16px; overflow-x:auto; }
+  h2 { margin:0 0 12px; font-size:1.05rem; }
+  table { width:100%; border-collapse:collapse; font-size:.92rem; }
+  th, td { text-align:right; padding:8px 10px; border-bottom:1px solid #232733; white-space:nowrap; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--muted); font-weight:500; }
+  .warn { background:#3a2f12; border:1px solid var(--amber); color:var(--amber); padding:10px 14px; border-radius:8px; margin-bottom:16px; font-size:.9rem; }
+  .warn ul { margin:6px 0 0; padding-left:18px; }
+  .err { background:#3a1717; border-color:var(--red); color:var(--red); }
+  .pill { padding:2px 8px; border-radius:999px; font-size:.75rem; }
+  .ok { background:#12332a; color:var(--green); } .stale { background:#3a2f12; color:var(--amber); } .failed { background:#3a1717; color:var(--red); }
+  .hot { color:var(--green); font-weight:600; }
+  .muted { color:var(--muted); font-size:.85rem; }
+  .best { color:var(--green); } .worst { color:var(--red); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🛡️ Rate Shield</h1>
+    <div>
+      <select id="base">
+        <option>USD</option><option>EUR</option><option>GBP</option><option>INR</option><option>JPY</option>
+      </select>
+      <button id="refresh">Refresh</button>
+    </div>
+  </header>
+
+  <div id="banner"></div>
+  <div class="card"><h2>Crypto prices & arbitrage</h2><div id="crypto">Loading…</div></div>
+  <div class="card"><h2>Fiat exchange rates</h2><div id="fiat">Loading…</div></div>
+  <div class="card"><h2>Source health</h2><div id="sources"></div><p class="muted" id="ts"></p></div>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const fmt = (n) => (n == null ? "—" : Number(n).toLocaleString(undefined, { maximumFractionDigits: 4 }));
+
+async function load() {
+  const base = $("base").value;
+  $("banner").innerHTML = "";
+  try {
+    const res = await fetch(`/api/rates?base=${base}`);
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.error || `HTTP ${res.status}`);
+    render(d);
+  } catch (e) {
+    $("banner").innerHTML = `<div class="warn err">Failed to load: ${e.message}</div>`;
+  }
+}
+
+function render(d) {
+  if (d.partial) {
+    $("banner").innerHTML = `<div class="warn">⚠️ Showing partial data<ul>${d.warnings.map((w) => `<li>${w}</li>`).join("")}</ul></div>`;
+  }
+
+  // Crypto
+  const cSources = [...new Set(Object.values(d.crypto).flatMap((c) => Object.keys(c.prices)))];
+  $("crypto").innerHTML = `<table>
+    <tr><th>Coin (${d.cryptoQuotedIn})</th>${cSources.map((s) => `<th>${s}</th>`).join("")}<th>Spread</th><th>Buy on</th><th>Sell on</th></tr>
+    ${Object.entries(d.crypto).map(([sym, c]) => `<tr>
+      <td>${sym}</td>
+      ${cSources.map((s) => `<td class="${c.prices[s] === c.low ? "best" : c.prices[s] === c.high ? "worst" : ""}">${fmt(c.prices[s])}</td>`).join("")}
+      <td class="${c.spreadPct > 0.3 ? "hot" : ""}">${c.spreadPct == null ? "—" : c.spreadPct + "%"}</td>
+      <td>${c.buyOn ?? "—"}</td><td>${c.sellOn ?? "—"}</td>
+    </tr>`).join("")}
+  </table>`;
+
+  // Fiat
+  const fSources = [...new Set(Object.values(d.fiat).flatMap((f) => Object.keys(f.prices)))];
+  $("fiat").innerHTML = `<table>
+    <tr><th>1 ${d.base} =</th>${fSources.map((s) => `<th>${s}</th>`).join("")}<th>Spread</th></tr>
+    ${Object.entries(d.fiat).map(([cur, f]) => `<tr>
+      <td>${cur}</td>${fSources.map((s) => `<td>${fmt(f.prices[s])}</td>`).join("")}
+      <td>${f.spreadPct == null ? "—" : f.spreadPct + "%"}</td>
+    </tr>`).join("")}
+  </table>`;
+
+  // Sources
+  $("sources").innerHTML = Object.entries(d.sources).map(([name, s]) =>
+    `<span class="pill ${s.status}" title="${s.error || ""}">${name}: ${s.status}${s.cached ? ` (cached ${s.ageSec}s)` : ""}</span> `
+  ).join("");
+  $("ts").textContent = "Updated " + new Date(d.fetchedAt).toLocaleTimeString();
+}
+
+$("refresh").onclick = load;
+$("base").onchange = load;
+load();
+setInterval(load, 30000);
+</script>
+</body>
+</html>
